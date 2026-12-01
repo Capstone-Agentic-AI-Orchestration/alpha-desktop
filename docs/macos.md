@@ -9,7 +9,8 @@ but are not used for automatic installation.
 
 On a Mac, install dependencies in `alpha-desktop`, `alpha-fe-main`, and
 `alpha-be-main`, provide the same public build settings used by the Windows
-release, then run:
+release (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, and the other desktop settings),
+then run:
 
 ```sh
 npm run dist:mac
@@ -18,8 +19,10 @@ npm run dist:mac
 The app and updater files are written to `alpha-desktop/release/`. The prepare
 step downloads checksum-pinned GitHub CLI binaries for both Mac architectures.
 When `ALPHA_CLOUD_API` is not set, the build uses the documented production
-API (`https://alpha-fe-main.vercel.app/api`). Release builds also verify that
-this API returns the GitHub OAuth client id before creating installers.
+API (`https://alpha-fe-main.vercel.app/api`). A distributable Mac build stops
+unless Supabase accepts the configured public database key and this API returns
+the GitHub OAuth client id. This prevents a packaged app from opening in local
+only mode without access to the shared team board.
 
 ## Automated releases
 

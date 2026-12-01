@@ -1,6 +1,6 @@
 {
   "name": "alpha-desktop",
-  "version": "2.4.78",
+  "version": "2.4.79",
   "description": "Alpha — AI work, orchestrated. Desktop application.",
   "main": "main.js",
   "author": "Alpha",
@@ -15,7 +15,7 @@
     "start": "npm run prepare:build && electron .",
     "dist": "npm run prepare:build && electron-builder --win",
     "dist:portable": "npm run prepare:build && electron-builder --win portable",
-    "dist:mac": "npm run prepare:build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --universal",
+    "dist:mac": "ALPHA_REQUIRE_CLOUD_SIGN_IN=1 ALPHA_REQUIRE_SUPABASE_VERIFY=1 npm run prepare:build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --universal",
     "release:mac": "node scripts/release-macos.mjs",
     "release": "node scripts/release.mjs"
   },
