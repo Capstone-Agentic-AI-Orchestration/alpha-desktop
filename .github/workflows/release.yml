@@ -15,6 +15,8 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
+    outputs:
+      should_release: ${{ steps.release-check.outputs.should_release }}
     env:
       # These values are embedded in the installer and must be public app config.
       ALPHA_ORG: ${{ vars.ALPHA_ORG }}
@@ -120,6 +122,7 @@ jobs:
         working-directory: alpha-desktop
         env:
           GH_TOKEN: ${{ github.token }}
+          ALPHA_RELEASE_DEFER_PUBLISH: '1'
           ALPHA_RELEASE_SOURCE_BRANCH: main
           ALPHA_FE_DIR: ${{ github.workspace }}/alpha-fe-main
           ALPHA_BE_DIR: ${{ github.workspace }}/alpha-be-main
@@ -127,3 +130,75 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           npm run release
+
+  macos:
+    needs: release
+    if: needs.release.outputs.should_release == 'true'
+    runs-on: macos-latest
+    env:
+      # Match the public configuration baked into the Windows installer.
+      ALPHA_ORG: ${{ vars.ALPHA_ORG }}
+      ALPHA_CLOUD_API: ${{ vars.ALPHA_CLOUD_API }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+      ALPHAORCH_WORKFLOW_REPO: ${{ vars.ALPHAORCH_WORKFLOW_REPO }}
+      ALPHAORCH_WORKFLOW_REF: ${{ vars.ALPHAORCH_WORKFLOW_REF }}
+      # Optional for local/internal unsigned builds. Add these repository
+      # secrets to sign and notarize releases distributed outside the team.
+      CSC_LINK: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE }}
+      CSC_KEY_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
+      APPLE_API_KEY: ${{ secrets.APPLE_API_KEY_BASE64 }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+    steps:
+      - name: Check out desktop
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: alpha-desktop
+          fetch-depth: 0
+
+      - name: Check out frontend
+        uses: actions/checkout@v7
+        with:
+          repository: Capstone-Agentic-AI-Orchestration/alpha-fe-main
+          ref: main
+          path: alpha-fe-main
+          token: ${{ secrets.ALPHA_SOURCE_REPOS_TOKEN || github.token }}
+          fetch-depth: 0
+
+      - name: Check out backend
+        uses: actions/checkout@v7
+        with:
+          repository: Capstone-Agentic-AI-Orchestration/alpha-be-main
+          ref: main
+          path: alpha-be-main
+          token: ${{ secrets.ALPHA_SOURCE_REPOS_TOKEN || github.token }}
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install desktop dependencies
+        working-directory: alpha-desktop
+        run: npm ci
+
+      - name: Install frontend dependencies
+        working-directory: alpha-fe-main
+        run: npm ci
+
+      - name: Install backend dependencies
+        working-directory: alpha-be-main
+        run: npm ci
+
+      - name: Build and attach macOS release
+        working-directory: alpha-desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ALPHA_FE_DIR: ${{ github.workspace }}/alpha-fe-main
+          ALPHA_BE_DIR: ${{ github.workspace }}/alpha-be-main
+        run: npm run release:mac

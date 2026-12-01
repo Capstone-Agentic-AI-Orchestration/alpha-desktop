@@ -1,6 +1,6 @@
 {
   "name": "alpha-desktop",
-  "version": "2.4.76",
+  "version": "2.4.77",
   "description": "Alpha — AI work, orchestrated. Desktop application.",
   "main": "main.js",
   "author": "Alpha",
@@ -14,6 +14,8 @@
     "start": "npm run prepare:build && electron .",
     "dist": "npm run prepare:build && electron-builder --win",
     "dist:portable": "npm run prepare:build && electron-builder --win portable",
+    "dist:mac": "npm run prepare:build && electron-builder --mac --universal",
+    "release:mac": "node scripts/release-macos.mjs",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {
@@ -40,7 +42,11 @@
   "alphaVendor": {
     "gh": {
       "version": "2.101.0",
-      "sha256": "bc6c814367b193cd8e713611d61e36013c0ef843b8f516458fe3eda039192794"
+      "sha256": {
+        "win32-x64": "bc6c814367b193cd8e713611d61e36013c0ef843b8f516458fe3eda039192794",
+        "darwin-x64": "a6fd66c88e2f07d6e4e058173db341d07dd74d58cf8f19ae668293d2bb614ca3",
+        "darwin-arm64": "e4303e39d8f07141c4bad4b99b01079f05029c59b27076e8fbc825c985ecdd8b"
+      }
     }
   },
   "build": {
@@ -66,15 +72,15 @@
     "asarUnpack": [
       "**/node_modules/better-sqlite3/**"
     ],
-    "extraResources": [
-      {
-        "from": "vendor/gh",
-        "to": "gh"
-      }
-    ],
     "win": {
       "signAndEditExecutable": true,
       "icon": "assets/alpha-mark.png",
+      "extraResources": [
+        {
+          "from": "vendor/gh/win32-x64",
+          "to": "gh/win32-x64"
+        }
+      ],
       "target": [
         {
           "target": "nsis",
@@ -87,6 +93,31 @@
           "arch": [
             "x64"
           ]
+        }
+      ]
+    },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/mac-icon.icns",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["universal"]
+        },
+        {
+          "target": "zip",
+          "arch": ["universal"]
+        }
+      ],
+      "artifactName": "Alpha-${version}-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "vendor/gh/darwin-arm64",
+          "to": "gh/darwin-arm64"
+        },
+        {
+          "from": "vendor/gh/darwin-x64",
+          "to": "gh/darwin-x64"
         }
       ]
     },
