@@ -38,23 +38,32 @@ function findAppBundles(root) {
 }
 
 function verifyMacApp(appPath) {
-  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath]);
-  run('spctl', ['--assess', '--type', 'execute', '--verbose=4', appPath]);
-  run('xcrun', ['stapler', 'validate', appPath]);
+  const infoPlist = path.join(appPath, 'Contents', 'Info.plist');
+  const readPlistValue = key => execFileSync('plutil', [
+    '-extract', key, 'raw', '-o', '-', infoPlist
+  ], { encoding: 'utf8' }).trim();
+  const bundleId = readPlistValue('CFBundleIdentifier');
+  if (bundleId !== pkg.build.appId) die(`Unexpected macOS bundle id: ${bundleId}`);
+
+  const appVersion = readPlistValue('CFBundleShortVersionString');
+  if (appVersion !== pkg.version) die(`Packaged Alpha version ${appVersion} does not match ${pkg.version}.`);
+
+  const executable = path.join(appPath, 'Contents', 'MacOS', pkg.build.productName);
+  const architectures = execFileSync('lipo', ['-archs', executable], { encoding: 'utf8' })
+    .trim().split(/\s+/).sort();
+  if (architectures.join(',') !== 'arm64,x86_64') {
+    die(`Expected a universal macOS app (arm64 and x86_64), found: ${architectures.join(', ')}`);
+  }
+
+  const iconName = readPlistValue('CFBundleIconFile');
+  const iconPath = path.join(appPath, 'Contents', 'Resources', iconName.endsWith('.icns') ? iconName : `${iconName}.icns`);
+  if (!fs.existsSync(iconPath)) die(`The packaged Alpha icon is missing: ${iconPath}`);
 }
 
 if (process.platform !== 'darwin') die('The macOS release must be built on a macOS host.');
 if (!publish || publish.provider !== 'github' || !publish.owner || !publish.repo) {
   die('package.json must configure the GitHub release owner and repository.');
 }
-if (!process.env.CSC_LINK || !process.env.CSC_KEY_PASSWORD
-  || !process.env.APPLE_API_KEY || !process.env.APPLE_API_KEY_ID || !process.env.APPLE_API_ISSUER) {
-  die(
-    'A public macOS release requires a Developer ID certificate and Apple notarization API key. ' +
-    'Configure CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER.'
-  );
-}
-
 const repo = `${publish.owner}/${publish.repo}`;
 const version = pkg.version;
 const tag = `v${version}`;
@@ -91,16 +100,17 @@ run('npm', ['run', 'prepare:build'], {
   GH_TOKEN: token,
   ALPHA_ORCHESTRATION_ENABLED: '1',
   ALPHA_REQUIRE_CLOUD_SIGN_IN: '1',
-  ALPHA_REQUIRE_SUPABASE_VERIFY: '1'
+  ALPHA_REQUIRE_SUPABASE_VERIFY: '1',
+  ALPHA_MAC_UNSIGNED: '1'
 });
 run('npx', [
-  'electron-builder', '--mac', '--universal', '--publish', 'always',
-  '-c.mac.forceCodeSigning=true',
-  '-c.mac.notarize=true'
+  'electron-builder', '--mac', '--universal', '--publish', 'always'
 ], {
   ...process.env,
   GH_TOKEN: token,
-  ALPHA_ORCHESTRATION_ENABLED: '1'
+  ALPHA_ORCHESTRATION_ENABLED: '1',
+  ALPHA_MAC_UNSIGNED: '1',
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 });
 
 const releaseDir = path.join(desktop, 'release');
@@ -108,7 +118,7 @@ const appBundles = findAppBundles(releaseDir);
 if (appBundles.length !== 1) {
   die(`Expected one packaged Alpha.app to verify, found ${appBundles.length}.`);
 }
-console.log('\nVerifying the signed and notarized macOS app before publishing.');
+console.log('\nVerifying the unsigned universal macOS app before publishing.');
 verifyMacApp(appBundles[0]);
 
 fs.mkdirSync(releaseDir, { recursive: true });

@@ -202,6 +202,15 @@ function loadBuildConfig() {
   }
 }
 
+// Load build mode before deciding whether a packaged launch needs the native
+// updater splash. Unsigned macOS apps must open directly because Squirrel.Mac
+// requires a signed bundle to install an update.
+loadBuildConfig();
+
+function isUnsignedMacBuild() {
+  return process.platform === 'darwin' && process.env.ALPHA_MAC_UNSIGNED === '1';
+}
+
 /**
  * The GitHub CLI this installer carries, as a fallback.
  *
@@ -252,7 +261,6 @@ function waitForServerStart(server, timeoutMs = 20000) {
 }
 
 async function startBackend() {
-  loadBuildConfig();
   addBundledGhToPath();
 
   /**
@@ -634,7 +642,7 @@ async function waitForRememberedGitHubSession() {
 function initializeUpdater() {
   // Never in development: electron-updater has no packaged app to compare.
   // Portable executables cannot be replaced by electron-updater's NSIS installer.
-  if (!app.isPackaged || isPortableBuild()) return null;
+  if (!app.isPackaged || isPortableBuild() || isUnsignedMacBuild()) return null;
   if (updater) return updater;
 
   let autoUpdater;
@@ -682,7 +690,9 @@ function initializeUpdater() {
 }
 
 async function runStartupUpdateGate() {
-  if (!app.isPackaged || isPortableBuild()) return { continueToApp: true, checked: false };
+  if (!app.isPackaged || isPortableBuild() || isUnsignedMacBuild()) {
+    return { continueToApp: true, checked: false };
+  }
   startupUpdateGateActive = true;
   while (true) {
     setStartupUpdateState({
@@ -868,6 +878,12 @@ ipcMain.handle('alpha:check-for-updates', async () => {
   if (isPortableBuild()) {
     return { status: 'unsupported', reason: 'Portable Alpha copies need to be downloaded again to update; automatic installation is supported by the installer build.' };
   }
+  if (isUnsignedMacBuild()) {
+    return {
+      status: 'unsupported',
+      reason: 'Unsigned macOS builds update manually. Download the latest DMG from the Alpha GitHub releases page, then replace Alpha in Applications.'
+    };
+  }
   if (!updater) {
     return { status: 'unsupported', reason: 'Updates need the app to have started its update checks. Restart Alpha.' };
   }
@@ -1027,7 +1043,7 @@ if (gotSingleInstanceLock) {
       // is a focused workspace app, so remove that Windows menu before creating
       // the first window instead of leaving an empty native chrome strip.
       Menu.setApplicationMenu(null);
-      if (app.isPackaged && !isPortableBuild()) {
+      if (app.isPackaged && !isPortableBuild() && !isUnsignedMacBuild()) {
         setStartupUpdateState({
           phase: 'starting',
           title: 'Preparing Alpha',
@@ -1060,8 +1076,8 @@ if (gotSingleInstanceLock) {
 
     createWindow();
 
-    // The startup gate is the automatic update check. Settings can perform an
-    // optional availability check, but there are no scheduled background checks.
+    // Windows installer launches use the automatic update gate. Unsigned Mac
+    // builds skip that gate and use the manual DMG link in Settings.
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

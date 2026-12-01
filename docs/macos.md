@@ -1,8 +1,9 @@
 # macOS desktop builds
 
 Alpha builds a universal Mac app for Intel and Apple Silicon. A release includes
-a `.dmg` for first installs, a `.zip` update payload, and `latest-mac.yml` for
-the launch updater.
+a `.dmg` for installation, a `.zip` archive, and `latest-mac.yml`. While Mac
+builds are unsigned, the ZIP and update metadata are retained as build outputs
+but are not used for automatic installation.
 
 ## Build locally
 
@@ -27,26 +28,17 @@ the universal Mac app on a native macOS runner. The GitHub release stays in
 draft until both platforms' installers and update metadata have been uploaded
 and checked.
 
-Local internal builds may be unsigned. Every GitHub release must be signed and
-notarized; the workflow stops before building installers if any credential is
-missing, then verifies the app signature and Apple's stapled notarization
-ticket before publishing.
+GitHub releases are currently unsigned and do not require Apple Developer
+credentials. The app is checked as a universal bundle with the expected version,
+bundle identifier, and icon before its DMG is published.
 
-Configure these repository secrets for releases:
+macOS may block the first launch because the app is not signed or notarized. If
+you trust the downloaded release, first verify its SHA-256 checksum from the
+release page. After trying to open Alpha, go to **System Settings → Privacy &
+Security**, scroll to **Security**, click **Open Anyway**, and confirm **Open**.
+Apple saves that choice as an exception for the app. A newly downloaded version
+may need the same approval. See [Apple's instructions for safely opening apps](https://support.apple.com/en-us/102445).
 
-- `APPLE_DEVELOPER_ID_CERTIFICATE`: base64-encoded Developer ID Application
-  `.p12` certificate.
-- `APPLE_DEVELOPER_ID_PASSWORD`: password for the `.p12` certificate.
-- `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`: App Store
-  Connect API key credentials for notarization.
-- `APPLE_TEAM_ID` is not needed when the App Store Connect API key is used.
-
-The `.p12` must contain a **Developer ID Application** certificate and be
-base64-encoded for `APPLE_DEVELOPER_ID_CERTIFICATE`. `APPLE_API_KEY_BASE64` is
-the one-line base64 encoding of the App Store Connect `.p8` key. Store all five
-values as GitHub Actions repository secrets; never commit them to the repo.
-
-The first signed release must be installed from its DMG because the previous
-unsigned app cannot receive an in-place signed update. After that install, the
-app checks for updates before opening the workspace and installs updates
-automatically.
+Unsigned Mac builds do not install updates automatically. Quit Alpha, download
+the latest DMG from the GitHub releases page, open it, and replace Alpha in
+Applications. Windows installer copies continue to update automatically.

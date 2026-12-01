@@ -9,7 +9,10 @@ const { EventEmitter } = require('node:events');
 const { fixture, fakeWindow } = require('./appearance-fixture.cjs');
 const { SET_THEME_CHANNEL, BOOTSTRAP_THEME_CHANNEL } = require('../appearance.cjs');
 
-async function boot(f) {
+async function boot(f, { platform = 'win32', packaged = false, config = {} } = {}) {
+  if (Object.keys(config).length) {
+    fs.writeFileSync(path.join(f.buildDir, 'app-config.json'), JSON.stringify(config));
+  }
   const app = new EventEmitter();
   const handlers = new Map(), listeners = new Map(), windows = [], errors = [];
   let startup, backendStarts = 0, quits = 0;
@@ -17,7 +20,7 @@ async function boot(f) {
   app.requestSingleInstanceLock = () => true;
   app.whenReady = () => ({ then: callback => { startup = callback(); } });
   app.quit = () => quits++;
-  app.isPackaged = false;
+  app.isPackaged = packaged;
   app.commandLine = { appendSwitch() {} };
   const electron = {
     app, ipcMain: {
@@ -54,7 +57,7 @@ async function boot(f) {
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8'), {
     __dirname: f.root, console, URL, Buffer, setTimeout, clearTimeout,
-    process: { platform: 'win32', env: {}, exit: () => assert.fail('unexpected process exit') },
+    process: { platform, env: {}, exit: () => assert.fail('unexpected process exit') },
     require: name => {
       if (name === 'electron') return electron;
       if (name === 'node:http') return http;
@@ -67,7 +70,7 @@ async function boot(f) {
         // host Mac platform on local runs.
         return {
           ...module,
-          createAppearance: options => module.createAppearance({ ...options, platform: 'win32' })
+          createAppearance: options => module.createAppearance({ ...options, platform })
         };
       }
       if (name === './local-access.cjs') return require('../local-access.cjs');
@@ -124,6 +127,26 @@ test('appearance module is included in the electron-builder file allowlist', () 
   const pkg = require('../package.json');
   assert.ok(pkg.build.files.includes('appearance.cjs'));
   assert.ok(pkg.build.files.includes('build/**/*'));
+});
+
+test('unsigned packaged macOS opens without the updater gate and reports manual updates', async t => {
+  const f = fixture(t);
+  const result = await boot(f, {
+    platform: 'darwin',
+    packaged: true,
+    config: { ALPHA_MAC_UNSIGNED: '1' }
+  });
+
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.backendStarts, 1);
+  assert.equal(result.windows.length, 1);
+  assert.equal(result.windows[0].loaded, path.join(f.renderer, 'index.html'));
+
+  const checkUpdates = result.handlers.get('alpha:check-for-updates');
+  const updateResult = await checkUpdates();
+  assert.equal(updateResult.status, 'unsupported');
+  assert.match(updateResult.reason, /Unsigned macOS builds update manually/);
+  assert.match(updateResult.reason, /latest DMG/);
 });
 
 test('main synchronous bootstrap returns cached ID before reload scripts and rejects invalid senders', async t => {
