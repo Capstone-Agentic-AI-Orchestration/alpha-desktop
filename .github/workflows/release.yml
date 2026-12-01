@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: windows-latest
+    # better-sqlite3 may need node-gyp to compile from source. Pin a runner
+    # with the Visual Studio 2022 toolchain used by its current node-gyp.
+    runs-on: windows-2022
     outputs:
       should_release: ${{ steps.release-check.outputs.should_release }}
     env:
