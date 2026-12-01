@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 10496)
-Total output lines: 1086
-
 'use strict';
 
 const electron = require('electron');
@@ -519,7 +516,62 @@ ipcMain.handle('alpha:startup-update:action', (event, action) => {
  * login, and is now Alpha's own where there is one. A teammate who signs in
  * inside the app and never touches the CLI still gets updates.
  *
- * The token is held in memory for the request an…496 tokens truncated…*
+ * The token is held in memory for the request and never written anywhere.
+ */
+function githubToken() {
+  /**
+   * Connected Accounts moved Alpha's credential into the protected profile
+   * vault. The old file below is migrated and removed when the daemon starts,
+   * so looking for it here made a valid in-app sign-in look like no sign-in at
+   * all. The backend is in this same Electron process; read the active,
+   * authenticated session from its shared module instead of exposing the
+   * token through the renderer or a local HTTP endpoint.
+   */
+  try {
+    const auth = require(path.join(__dirname, 'build', 'server', 'services', 'alphaGitHubToken.js'));
+    if (auth.isSessionAuthenticated()) {
+      const token = auth.storedToken();
+      if (token) return token;
+    }
+  } catch {
+    // The backend may not have started yet. Keep the legacy/CLI fallbacks.
+  }
+
+  /**
+   * Compatibility with the older credential layout. The backend migrates this
+   * file into its protected account vault during startup; keep the fallback in
+   * case the backend module is unavailable while checking an update.
+   */
+  try {
+    const home = process.env.ALPHA_HOME || path.join(require('node:os').homedir(), '.alpha');
+    const stored = JSON.parse(fs.readFileSync(path.join(home, 'github-credential.json'), 'utf8'));
+    if (stored && stored.token) return stored.token;
+  } catch {
+    // Not signed in to Alpha yet, or the file is unreadable. Try the CLI.
+  }
+
+  try {
+    const { execFileSync } = require('node:child_process');
+    const token = execFileSync('gh', ['auth', 'token'], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    return token || null;
+  } catch {
+    // No gh, not signed in, or no access. All mean "no updates", not "broken".
+    return null;
+  }
+}
+
+/**
+ * The updater once initialized, so the startup gate and manual check can share
+ * the same instance. It remains null in development builds.
+ */
+let updater = null;
+let updaterLog = null;
+
+/**
  * Where releases are read from. Must match package.json build.publish, which
  * also writes app-update.yml (tests/local-access.test.cjs checks they agree).
  */
