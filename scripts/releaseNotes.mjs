@@ -21,10 +21,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pipeline } from 'node:stream/promises';
+import { githubCli } from './githubCli.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const bundledGh = path.resolve(here, '..', 'vendor', 'gh', 'gh.exe');
-const gh = fs.existsSync(bundledGh) ? bundledGh : 'gh';
+const gh = githubCli(path.resolve(here, '..'));
 
 const sha256 = async (file) => {
   const hash = createHash('sha256');
@@ -37,32 +37,41 @@ const sha256 = async (file) => {
 export function artifactsFor(releaseDir, version) {
   return fs
     .readdirSync(releaseDir)
-    .filter(name => name.endsWith('.exe') && name.includes(version))
+    .filter(name => /\.(?:exe|dmg)$/i.test(name) && name.includes(version))
     .sort();
 }
 
 export async function buildNotes(releaseDir, version) {
   const artifacts = artifactsFor(releaseDir, version);
-  if (!artifacts.length) throw new Error(`no .exe artifacts for ${version} in ${releaseDir}`);
+  if (!artifacts.length) throw new Error(`no Windows installer or macOS disk image for ${version} in ${releaseDir}`);
 
   const sums = [];
   for (const name of artifacts) {
     sums.push('| `' + name + '` | `' + (await sha256(path.join(releaseDir, name))) + '` |');
   }
 
-  // The installer, not the portable build: it is what the page tells people to
-  // take, and the only one the updater can replace later.
-  const installer = artifacts.find(name => !/portable/i.test(name)) ?? artifacts[0];
+  const windowsInstaller = artifacts.find(name => /\.exe$/i.test(name) && /setup/i.test(name));
+  const macDiskImage = artifacts.find(name => /\.dmg$/i.test(name));
 
   return [
     '## Install',
     '',
-    'For a first installation or recovery, download **' + installer + '** below and run it.',
-    '',
-    'Windows will show **"Windows protected your PC"**. Alpha carries no',
-    'code-signing signature, so SmartScreen has no publisher to attribute the',
-    'file to. It is not a report that anything is wrong with the file. Click',
-    '**More info**, then **Run anyway**.',
+    ...(windowsInstaller ? [
+      '### Windows',
+      '',
+      'For a first installation or recovery, download **' + windowsInstaller + '** below and run it.',
+      '',
+      'Windows may show **"Windows protected your PC"** because Alpha is not yet code signed. Click',
+      '**More info**, then **Run anyway**.',
+      ''
+    ] : []),
+    ...(macDiskImage ? [
+      '### macOS',
+      '',
+      'Download **' + macDiskImage + '**, open the disk image, and drag Alpha into Applications.',
+      'If this build is unsigned, macOS may ask you to approve the first launch in Privacy & Security.',
+      ''
+    ] : []),
     '',
     '## Updates',
     '',
@@ -80,11 +89,8 @@ export async function buildNotes(releaseDir, version) {
     '',
     '## Verify what you downloaded',
     '',
-    '```powershell',
-    'Get-FileHash ' + installer + ' -Algorithm SHA256',
-    '```',
-    '',
-    'It should match the line for that file below.',
+    'Use `Get-FileHash <file> -Algorithm SHA256` on Windows or `shasum -a 256 <file>` on macOS.',
+    'The result should match the line for that file below.',
     '',
     '| File | SHA-256 |',
     '| :--- | :--- |',

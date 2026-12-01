@@ -21,14 +21,12 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
 import { publishReleaseNotes } from './releaseNotes.mjs';
+import { githubCli } from './githubCli.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const desktop = path.resolve(here, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(desktop, 'package.json'), 'utf8'));
-const gh = (() => {
-  const bundled = path.join(desktop, 'vendor', 'gh', 'gh.exe');
-  return fs.existsSync(bundled) ? bundled : 'gh';
-})();
+const gh = githubCli(desktop);
 
 const say = (message) => console.log(message);
 const die = (message) => {
@@ -268,6 +266,14 @@ try {
   say(`Release notes written, with ${count} checksum(s).`);
 } catch (err) {
   say(`Release notes could not be written: ${err.message}`);
+}
+
+// The automated workflow builds Windows first and macOS on a separate native
+// runner. Leave its release hidden until the Mac job has attached and checked
+// the DMG, update ZIP and platform metadata.
+if (process.env.ALPHA_RELEASE_DEFER_PUBLISH === '1') {
+  say(`\nWindows assets verified. Leaving ${tag} in draft until the macOS build completes.`);
+  process.exit(0);
 }
 
 execFileSync(gh, ['release', 'edit', tag, '--repo', repo, '--draft=false'], {

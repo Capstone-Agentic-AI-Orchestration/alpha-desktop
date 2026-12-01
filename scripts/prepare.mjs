@@ -25,6 +25,16 @@ const OUT = path.join(desktop, 'build');
 const { verifyFrontendManifest, writeAppearanceReceipt } = createRequire(import.meta.url)('../appearance.cjs');
 // Invalidate staging before any build check can fail.
 fs.rmSync(path.join(OUT, 'appearance-build.json'), { force: true });
+// electron-builder requires an ICNS app icon. Generate it from the project's
+// square PNG on the Mac host, keeping the platform-specific binary out of git.
+if (process.platform === 'darwin') {
+  fs.mkdirSync(OUT, { recursive: true });
+  execFileSync('/usr/bin/sips', [
+    '-s', 'format', 'icns',
+    path.join(desktop, 'assets', 'icon.png'),
+    '--out', path.join(OUT, 'mac-icon.icns')
+  ], { stdio: 'inherit' });
+}
 
 // A fallback for the renderer. Packaged launches receive their actual
 // OS-assigned engine address through the Electron preload bridge.
@@ -346,32 +356,47 @@ if (!appConfig.ALPHA_CLOUD_API) {
  * gh is MIT-licensed; redistributing it means shipping its licence too.
  */
 const { gh: ghPin } = JSON.parse(fs.readFileSync(path.join(desktop, 'package.json'), 'utf8')).alphaVendor ?? {};
-if (!ghPin?.version || !ghPin?.sha256) {
-  throw new Error('package.json alphaVendor.gh must pin both "version" and "sha256".');
+if (!ghPin?.version || !ghPin?.sha256 || typeof ghPin.sha256 !== 'object') {
+  throw new Error('package.json alphaVendor.gh must pin a version and a SHA-256 checksum for every supported platform.');
 }
 
-const GH_DIR = path.join(desktop, 'vendor', 'gh');
-const ghStamp = path.join(GH_DIR, 'VERSION');
-const ghCached =
-  fs.existsSync(path.join(GH_DIR, 'gh.exe')) &&
-  fs.existsSync(ghStamp) &&
-  fs.readFileSync(ghStamp, 'utf8').trim() === ghPin.version;
+const GH_TARGETS = process.platform === 'win32'
+  ? [{ id: 'win32-x64', archive: 'windows_amd64', executable: 'gh.exe' }]
+  : process.platform === 'darwin'
+    ? [
+        { id: 'darwin-x64', archive: 'macOS_amd64', executable: 'gh' },
+        { id: 'darwin-arm64', archive: 'macOS_arm64', executable: 'gh' }
+      ]
+    : [];
+if (!GH_TARGETS.length) {
+  throw new Error(`The desktop build supports Windows and macOS only; received ${process.platform}.`);
+}
 
-if (ghCached) {
-  console.log(`bundled gh:      ${ghPin.version} (cached)`);
-} else {
-  const zipName = `gh_${ghPin.version}_windows_amd64.zip`;
+const GH_ROOT = path.join(desktop, 'vendor', 'gh');
+for (const target of GH_TARGETS) {
+  const expectedSha256 = ghPin.sha256[target.id];
+  if (!expectedSha256) throw new Error(`package.json alphaVendor.gh.sha256 is missing ${target.id}.`);
+
+  const targetDir = path.join(GH_ROOT, target.id);
+  const executable = path.join(targetDir, target.executable);
+  const stamp = path.join(targetDir, 'VERSION');
+  if (fs.existsSync(executable) && fs.existsSync(stamp)
+    && fs.readFileSync(stamp, 'utf8').trim() === ghPin.version) {
+    console.log(`bundled gh ${target.id}: ${ghPin.version} (cached)`);
+    continue;
+  }
+
+  const zipName = `gh_${ghPin.version}_${target.archive}.zip`;
   const url = `https://github.com/cli/cli/releases/download/v${ghPin.version}/${zipName}`;
   console.log(`\n> fetching ${url}`);
 
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`Could not download gh ${ghPin.version}: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`Could not download gh ${ghPin.version} for ${target.id}: HTTP ${res.status}`);
   const zip = Buffer.from(await res.arrayBuffer());
-
   const actual = createHash('sha256').update(zip).digest('hex');
-  if (actual !== ghPin.sha256) {
+  if (actual !== expectedSha256) {
     throw new Error(
-      `gh ${ghPin.version} failed its checksum: expected ${ghPin.sha256}, got ${actual}. ` +
+      `gh ${ghPin.version} ${target.id} failed its checksum: expected ${expectedSha256}, got ${actual}. ` +
         'Refusing to bundle it.'
     );
   }
@@ -380,10 +405,9 @@ if (ghCached) {
   try {
     const zipPath = path.join(tmp, zipName);
     fs.writeFileSync(zipPath, zip);
-    // Windows 10+ ships bsdtar, which reads zip archives; no extra dependency.
-    // By absolute path, so a `tar` earlier on PATH cannot stand in for it
-    // while this handles a downloaded archive.
-    const systemTar = process.env.SystemRoot
+    // Use the Windows system tar when available; macOS's BSD tar also reads the
+    // ZIP archives published by the GitHub CLI project.
+    const systemTar = process.platform === 'win32' && process.env.SystemRoot
       ? path.join(process.env.SystemRoot, 'System32', 'tar.exe')
       : 'tar';
     execFileSync(systemTar, ['-xf', zipPath, '-C', tmp]);
@@ -391,7 +415,7 @@ if (ghCached) {
     const find = (dir, name) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name);
-        if (entry.isFile() && entry.name.toLowerCase() === name) return full;
+        if (entry.isFile() && entry.name.toLowerCase() === name.toLowerCase()) return full;
         if (entry.isDirectory()) {
           const hit = find(full, name);
           if (hit) return hit;
@@ -400,19 +424,20 @@ if (ghCached) {
       return undefined;
     };
 
-    const ghExe = find(tmp, 'gh.exe');
-    const license = find(tmp, 'license');
-    if (!ghExe) throw new Error(`gh ${ghPin.version} archive contained no gh.exe`);
+    const bundled = find(tmp, target.executable);
+    const license = find(tmp, 'LICENSE');
+    if (!bundled) throw new Error(`gh ${ghPin.version} archive contained no ${target.executable}`);
 
-    fs.rmSync(GH_DIR, { recursive: true, force: true });
-    fs.mkdirSync(GH_DIR, { recursive: true });
-    fs.copyFileSync(ghExe, path.join(GH_DIR, 'gh.exe'));
-    if (license) fs.copyFileSync(license, path.join(GH_DIR, 'LICENSE'));
-    fs.writeFileSync(ghStamp, `${ghPin.version}\n`);
+    fs.rmSync(targetDir, { recursive: true, force: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.copyFileSync(bundled, executable);
+    if (process.platform === 'darwin') fs.chmodSync(executable, 0o755);
+    if (license) fs.copyFileSync(license, path.join(targetDir, 'LICENSE'));
+    fs.writeFileSync(stamp, `${ghPin.version}\n`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
-  console.log(`bundled gh:      ${ghPin.version} (sha256 verified)`);
+  console.log(`bundled gh ${target.id}: ${ghPin.version} (sha256 verified)`);
 }
 
 // Only a fully successful prepare may be used by the desktop shell.

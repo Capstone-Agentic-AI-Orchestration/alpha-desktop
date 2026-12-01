@@ -214,10 +214,19 @@ function loadBuildConfig() {
  * keyring, so it does not matter which one runs.
  */
 function addBundledGhToPath() {
-  const dir = app.isPackaged
+  const platformArch = process.platform === 'win32'
+    ? 'win32-x64'
+    : process.platform === 'darwin' && ['arm64', 'x64'].includes(process.arch)
+      ? `darwin-${process.arch}`
+      : null;
+  if (!platformArch) return;
+
+  const root = app.isPackaged
     ? path.join(process.resourcesPath, 'gh')
     : path.join(__dirname, 'vendor', 'gh');
-  if (fs.existsSync(path.join(dir, 'gh.exe'))) {
+  const dir = path.join(root, platformArch);
+  const executable = path.join(dir, process.platform === 'win32' ? 'gh.exe' : 'gh');
+  if (fs.existsSync(executable)) {
     process.env.PATH = `${process.env.PATH || ''}${path.delimiter}${dir}`;
   }
 }
@@ -292,10 +301,10 @@ async function startBackend() {
    * Encryption for the remembered GitHub accounts, handed to the daemon.
    *
    * The daemon keeps one token per remembered account so switching between
-   * them does not go back to GitHub. `safeStorage` is Windows DPAPI here: only
-   * this Windows user can open what it seals. The daemon also runs from source
-   * with no Electron, so it takes this as an optional global rather than
-   * importing Electron, and without it falls back to a user-only file.
+   * them does not go back to GitHub. Electron safeStorage delegates encryption
+   * to the current OS account's protected storage. The daemon also runs from
+   * source with no Electron, so it takes this as an optional global rather
+   * than importing Electron, and without it falls back to a user-only file.
    * Available only after `app` is ready, which it is by the time this runs.
    */
   globalThis.__alphaSecretSealer = {
