@@ -110,6 +110,10 @@
         }
       ],
       "artifactName": "Alpha-${version}-${arch}.${ext}",
+      "x64ArchFiles": [
+        "Contents/Resources/gh/darwin-arm64/gh",
+        "Contents/Resources/gh/darwin-x64/gh"
+      ],
       "extraResources": [
         {
           "from": "vendor/gh/darwin-arm64",
