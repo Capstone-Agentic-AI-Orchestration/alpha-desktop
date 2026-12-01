@@ -41,6 +41,11 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Set up Python for node-gyp
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
       - name: Check whether this version is already published
         id: release-check
         shell: pwsh
