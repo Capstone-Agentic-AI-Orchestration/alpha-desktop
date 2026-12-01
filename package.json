@@ -10,11 +10,12 @@
     "test:appearance": "node --test tests/appearance.test.cjs tests/appearance-bridge.test.cjs tests/appearance-main.test.cjs tests/appearance-prepare.test.cjs",
     "test:local-access": "node --test tests/local-access.test.cjs",
     "test:local-preview": "node --test tests/local-preview-view.test.cjs",
+    "test:release-notes": "node --test tests/release-notes.test.cjs",
     "prepare:build": "node scripts/prepare.mjs",
     "start": "npm run prepare:build && electron .",
     "dist": "npm run prepare:build && electron-builder --win",
     "dist:portable": "npm run prepare:build && electron-builder --win portable",
-    "dist:mac": "npm run prepare:build && electron-builder --mac --universal",
+    "dist:mac": "npm run prepare:build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --mac --universal",
     "release:mac": "node scripts/release-macos.mjs",
     "release": "node scripts/release.mjs"
   },

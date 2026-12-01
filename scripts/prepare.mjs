@@ -106,6 +106,7 @@ const run = (cmd, cwd, env = {}) => {
 const PUBLIC_SETTINGS = [
   'ALPHA_ORG',
   'ALPHA_CLOUD_API',
+  'ALPHA_MAC_UNSIGNED',
   'SUPABASE_URL',
   'SUPABASE_ANON_KEY',
   // Required for all desktop project builds.
@@ -181,9 +182,11 @@ if (fs.existsSync(stagedConfigFile)) {
 
 const appConfig = {};
 for (const key of PUBLIC_SETTINGS) {
-  const value = process.env[key] || localEnv[key] || stagedConfig[key] ||
+  const value = process.env[key] || localEnv[key] ||
+    (key === 'ALPHA_MAC_UNSIGNED' ? (process.platform === 'darwin' ? '1' : '0') : stagedConfig[key]) ||
     (key === 'ALPHA_ORCHESTRATION_ENABLED' ? '1' :
-      key === 'ALPHA_CLOUD_API' ? DEFAULT_ALPHA_CLOUD_API : undefined);
+      key === 'ALPHA_CLOUD_API' ? DEFAULT_ALPHA_CLOUD_API :
+        undefined);
   if (value) appConfig[key] = value;
 }
 
