@@ -186,13 +186,10 @@ const remoteTagCommit = (() => {
   const direct = lines.find(line => line.endsWith(`refs/tags/${tag}`));
   return (peeled ?? direct)?.split(/\s+/)[0] ?? '';
 })();
-if ((localTagCommit && localTagCommit !== headCommit) || (remoteTagCommit && remoteTagCommit !== headCommit)) {
-  die(`${tag} already points to a different commit. Raise the version before publishing; no existing tag will be changed.`);
-}
 const existing = (() => {
   try {
     return JSON.parse(
-      execFileSync(gh, ['release', 'view', tag, '--repo', repo, '--json', 'tagName,isDraft'], {
+      execFileSync(gh, ['release', 'view', tag, '--repo', repo, '--json', 'tagName,isDraft,assets'], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'ignore']
       }).toString()
@@ -201,6 +198,26 @@ const existing = (() => {
     return null;
   }
 })();
+
+const tagMismatch = (localTagCommit && localTagCommit !== headCommit)
+  || (remoteTagCommit && remoteTagCommit !== headCommit);
+if (tagMismatch) {
+  const canRetargetEmptyDraft = automatedMainPush
+    && existing?.isDraft === true
+    && Array.isArray(existing.assets)
+    && existing.assets.length === 0;
+  if (!canRetargetEmptyDraft) {
+    die(`${tag} already points to a different commit. Raise the version before publishing; no existing tag will be changed.`);
+  }
+
+  say(`${tag} points to an earlier main commit, but its draft has no assets. Retargeting the empty draft to ${headCommit}.`);
+  execFileSync('git', ['tag', '-f', '-a', tag, '-m', `Release ${tag}`, headCommit], {
+    cwd: desktop, stdio: 'inherit', windowsHide: true
+  });
+  execFileSync('git', ['push', '--force', 'origin', `refs/tags/${tag}`], {
+    cwd: desktop, stdio: 'inherit', windowsHide: true
+  });
+}
 
 if (existing && !existing.isDraft) {
   die(
