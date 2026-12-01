@@ -1,5 +1,28 @@
 'use strict';
 
+/**
+ * Where an embedded website may send requests: its own preview server and the project backends Alpha
+ * started beside it, all on this computer's loopback address and on the exact ports Alpha owns.
+ */
+function reachableOrigins(record) {
+  const origins = [record.origin, ...(Array.isArray(record.services) ? record.services : [])
+    .filter(service => service && service.state === 'ready' && typeof service.origin === 'string').map(service => service.origin)];
+  const reachable = [];
+  for (const origin of origins) {
+    try { const url = new URL(origin); if (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port) reachable.push(url); } catch {}
+  }
+  return reachable;
+}
+
+/** Whether the embedded website may request this URL. */
+function permitsRequest(reachable, raw) {
+  try {
+    const url = new URL(raw);
+    return ['http:', 'ws:'].includes(url.protocol) && !url.username && !url.password &&
+      reachable.some(origin => url.hostname === origin.hostname && url.port === origin.port);
+  } catch { return false; }
+}
+
 /** Native preview surface. Only the trusted Alpha main frame can control it by a service-issued capability. */
 function createPreviewSurface({ electron, window, service }) {
   const { WebContentsView, session, shell } = electron;
@@ -37,13 +60,14 @@ function createPreviewSurface({ electron, window, service }) {
       isolated.setPermissionCheckHandler(() => false);
       isolated.on('will-download', event => event.preventDefault());
       // Fail closed: no access to Alpha on any loopback alias, remote services, or unexpected API origins.
+      // The website's own backends are the exception, by the exact ports Alpha started them on.
       const allowed = new URL(record.origin);
+      const reachable = reachableOrigins(record);
       const report = (kind, message) => service.recordSurfaceDiagnostic(record.id, value.capability, kind, message);
       // Queries/fragments can carry credentials and are unnecessary to identify a failed resource.
       const resource = raw => { try { const url = new URL(raw); return url.origin + url.pathname; } catch { return '(unknown resource)'; } };
       isolated.webRequest.onBeforeRequest((details, callback) => {
-        let permit = false;
-        try { const url = new URL(details.url); permit = ['http:', 'ws:'].includes(url.protocol) && url.hostname === allowed.hostname && url.port === allowed.port && !url.username && !url.password; } catch {}
+        const permit = permitsRequest(reachable, details.url);
         if (!permit) report('blocked', 'Preview isolation blocked resource: ' + resource(details.url));
         callback({ cancel: !permit });
       });
@@ -74,4 +98,4 @@ function createPreviewSurface({ electron, window, service }) {
   let queue = Promise.resolve();
   return { handle: (...args) => (queue = queue.catch(() => {}).then(() => handle(...args))), detach };
 }
-module.exports = { createPreviewSurface };
+module.exports = { createPreviewSurface, reachableOrigins, permitsRequest };
