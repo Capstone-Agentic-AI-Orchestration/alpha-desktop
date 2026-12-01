@@ -19,6 +19,7 @@ jobs:
     runs-on: windows-2022
     outputs:
       should_release: ${{ steps.release-check.outputs.should_release }}
+      should_build_windows: ${{ steps.release-check.outputs.should_build_windows }}
     env:
       # These values are embedded in the installer and must be public app config.
       ALPHA_ORG: ${{ vars.ALPHA_ORG }}
@@ -55,17 +56,36 @@ jobs:
         run: |
           $version = (node -p "require('./package.json').version").Trim()
           $tag = "v$version"
-          $isDraft = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft --jq .isDraft 2>$null
+          $releaseJson = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,assets 2>$null
           $lookupExitCode = $LASTEXITCODE
           # A missing release is expected for a new version; don't let gh's exit code fail this step.
           $LASTEXITCODE = 0
+          $release = $null
+          if ($lookupExitCode -eq 0) {
+            $release = $releaseJson | ConvertFrom-Json
+          }
 
-          if ($lookupExitCode -eq 0 -and $isDraft -eq 'false') {
+          $requiredWindowsAssets = @(
+            "Alpha-Setup-$version.exe",
+            "Alpha-Setup-$version.exe.blockmap",
+            "Alpha-Portable-$version.exe",
+            'latest.yml'
+          )
+          $assetNames = @($release.assets | ForEach-Object { $_.name })
+          $missingWindowsAssets = @($requiredWindowsAssets | Where-Object { $_ -notin $assetNames })
+
+          if ($lookupExitCode -eq 0 -and $release.isDraft -eq $false) {
             Add-Content -Path $env:GITHUB_OUTPUT -Value 'should_release=false'
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'should_build_windows=false'
             Write-Host "$tag is already published; skipping this push."
+          } elseif ($lookupExitCode -eq 0 -and $release.isDraft -eq $true -and $missingWindowsAssets.Count -eq 0) {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'should_release=true'
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'should_build_windows=false'
+            Write-Host "$tag already has its Windows assets; skipping the Windows rebuild and continuing with macOS."
           } else {
             Add-Content -Path $env:GITHUB_OUTPUT -Value 'should_release=true'
-            Write-Host "$tag is not published yet; continuing with the release."
+            Add-Content -Path $env:GITHUB_OUTPUT -Value 'should_build_windows=true'
+            Write-Host "$tag is new or missing Windows assets; building Windows before macOS."
           }
 
       - name: Validate release configuration
@@ -90,7 +110,7 @@ jobs:
       # If either source repo is private, set ALPHA_SOURCE_REPOS_TOKEN to a
       # token with read access to both repositories.
       - name: Check out frontend
-        if: steps.release-check.outputs.should_release == 'true'
+        if: steps.release-check.outputs.should_build_windows == 'true'
         uses: actions/checkout@v7
         with:
           repository: Capstone-Agentic-AI-Orchestration/alpha-fe-main
@@ -100,7 +120,7 @@ jobs:
           fetch-depth: 0
 
       - name: Check out backend
-        if: steps.release-check.outputs.should_release == 'true'
+        if: steps.release-check.outputs.should_build_windows == 'true'
         uses: actions/checkout@v7
         with:
           repository: Capstone-Agentic-AI-Orchestration/alpha-be-main
@@ -110,22 +130,22 @@ jobs:
           fetch-depth: 0
 
       - name: Install desktop dependencies
-        if: steps.release-check.outputs.should_release == 'true'
+        if: steps.release-check.outputs.should_build_windows == 'true'
         working-directory: alpha-desktop
         run: npm ci
 
       - name: Install frontend dependencies
-        if: steps.release-check.outputs.should_release == 'true'
+        if: steps.release-check.outputs.should_build_windows == 'true'
         working-directory: alpha-fe-main
         run: npm ci
 
       - name: Install backend dependencies
-        if: steps.release-check.outputs.should_release == 'true'
+        if: steps.release-check.outputs.should_build_windows == 'true'
         working-directory: alpha-be-main
         run: npm ci
 
       - name: Build and publish release
-        if: steps.release-check.outputs.should_release == 'true'
+        if: steps.release-check.outputs.should_build_windows == 'true'
         working-directory: alpha-desktop
         env:
           GH_TOKEN: ${{ github.token }}
