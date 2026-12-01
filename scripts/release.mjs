@@ -232,7 +232,13 @@ say('Building the renderer, the daemon and the installer. This takes a few minut
 execSync('npm run prepare:build', {
   cwd: desktop,
   stdio: 'inherit',
-  env: { ...process.env, GH_TOKEN: token, ALPHA_ORCHESTRATION_ENABLED: '1', ALPHA_REQUIRE_SUPABASE_VERIFY: '1' }
+  env: {
+    ...process.env,
+    GH_TOKEN: token,
+    ALPHA_ORCHESTRATION_ENABLED: '1',
+    ALPHA_REQUIRE_CLOUD_SIGN_IN: '1',
+    ALPHA_REQUIRE_SUPABASE_VERIFY: '1'
+  }
 });
 
 if (!localTagCommit) execFileSync('git', ['tag', '-a', tag, '-m', `Release ${tag}`], { cwd: desktop, windowsHide: true });

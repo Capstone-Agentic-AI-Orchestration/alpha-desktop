@@ -69,7 +69,9 @@ export async function buildNotes(releaseDir, version) {
       '### macOS',
       '',
       'Download **' + macDiskImage + '**, open the disk image, and drag Alpha into Applications.',
-      'If this build is unsigned, macOS may ask you to approve the first launch in Privacy & Security.',
+      'This Mac build is signed and notarized, so macOS can verify it when you open it.',
+      'For this first signed release, replace the older unsigned copy from Applications; later',
+      'versions update automatically before the workspace opens.',
       ''
     ] : []),
     '',

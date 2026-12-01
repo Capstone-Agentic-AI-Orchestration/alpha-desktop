@@ -23,9 +23,36 @@ const run = (bin, args, env = process.env) => execFileSync(bin, args, {
   env
 });
 
+function findAppBundles(root) {
+  const apps = [];
+  const visit = directory => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const target = path.join(directory, entry.name);
+      if (entry.name === 'Alpha.app') apps.push(target);
+      else visit(target);
+    }
+  };
+  visit(root);
+  return apps;
+}
+
+function verifyMacApp(appPath) {
+  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath]);
+  run('spctl', ['--assess', '--type', 'execute', '--verbose=4', appPath]);
+  run('xcrun', ['stapler', 'validate', appPath]);
+}
+
 if (process.platform !== 'darwin') die('The macOS release must be built on a macOS host.');
 if (!publish || publish.provider !== 'github' || !publish.owner || !publish.repo) {
   die('package.json must configure the GitHub release owner and repository.');
+}
+if (!process.env.CSC_LINK || !process.env.CSC_KEY_PASSWORD
+  || !process.env.APPLE_API_KEY || !process.env.APPLE_API_KEY_ID || !process.env.APPLE_API_ISSUER) {
+  die(
+    'A public macOS release requires a Developer ID certificate and Apple notarization API key. ' +
+    'Configure CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, and APPLE_API_ISSUER.'
+  );
 }
 
 const repo = `${publish.owner}/${publish.repo}`;
@@ -45,6 +72,9 @@ try {
 } catch (error) {
   die(`The Windows release ${tag} must exist before its macOS assets can be attached: ${error.message}`);
 }
+if (!release.isDraft) {
+  die(`Refusing to replace macOS assets on the already-published ${tag}; prepare a new version first.`);
+}
 const requiredWindowsAssets = [
   `Alpha-Setup-${version}.exe`,
   `Alpha-Portable-${version}.exe`,
@@ -60,15 +90,27 @@ run('npm', ['run', 'prepare:build'], {
   ...process.env,
   GH_TOKEN: token,
   ALPHA_ORCHESTRATION_ENABLED: '1',
+  ALPHA_REQUIRE_CLOUD_SIGN_IN: '1',
   ALPHA_REQUIRE_SUPABASE_VERIFY: '1'
 });
-run('npx', ['electron-builder', '--mac', '--universal', '--publish', 'always'], {
+run('npx', [
+  'electron-builder', '--mac', '--universal', '--publish', 'always',
+  '-c.mac.forceCodeSigning=true',
+  '-c.mac.notarize=true'
+], {
   ...process.env,
   GH_TOKEN: token,
   ALPHA_ORCHESTRATION_ENABLED: '1'
 });
 
 const releaseDir = path.join(desktop, 'release');
+const appBundles = findAppBundles(releaseDir);
+if (appBundles.length !== 1) {
+  die(`Expected one packaged Alpha.app to verify, found ${appBundles.length}.`);
+}
+console.log('\nVerifying the signed and notarized macOS app before publishing.');
+verifyMacApp(appBundles[0]);
+
 fs.mkdirSync(releaseDir, { recursive: true });
 run(gh, [
   'release', 'download', tag, '--repo', repo,

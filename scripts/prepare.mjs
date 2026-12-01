@@ -22,18 +22,66 @@ const root = path.resolve(desktop, '..');
 const FE = path.resolve(process.env.ALPHA_FE_DIR || path.join(root, 'alpha-fe-main'));
 const BE = path.resolve(process.env.ALPHA_BE_DIR || path.join(root, 'alpha-be-main'));
 const OUT = path.join(desktop, 'build');
+const DEFAULT_ALPHA_CLOUD_API = 'https://alpha-fe-main.vercel.app/api';
 const { verifyFrontendManifest, writeAppearanceReceipt } = createRequire(import.meta.url)('../appearance.cjs');
 // Invalidate staging before any build check can fail.
 fs.rmSync(path.join(OUT, 'appearance-build.json'), { force: true });
-// electron-builder requires an ICNS app icon. Generate it from the project's
-// square PNG on the Mac host, keeping the platform-specific binary out of git.
+// Build the macOS app icon from the current frontend brand mark. The old
+// desktop-only PNG predates AlphaExplora and made the installed app keep its
+// former icon even after the renderer branding changed.
 if (process.platform === 'darwin') {
   fs.mkdirSync(OUT, { recursive: true });
-  execFileSync('/usr/bin/sips', [
-    '-s', 'format', 'icns',
-    path.join(desktop, 'assets', 'icon.png'),
-    '--out', path.join(OUT, 'mac-icon.icns')
-  ], { stdio: 'inherit' });
+  const brandMarkFile = path.join(FE, 'src', 'assets', 'alphaexplora-mark.svg');
+  if (!fs.existsSync(brandMarkFile)) {
+    throw new Error(`The current AlphaExplora app mark is missing: ${brandMarkFile}`);
+  }
+  const brandMark = fs.readFileSync(brandMarkFile, 'utf8');
+  const markBody = brandMark.match(/<svg\b[^>]*>([\s\S]*?)<\/svg>/i)?.[1];
+  if (!markBody || !/<path\b/i.test(markBody)) {
+    throw new Error(`The current AlphaExplora app mark is not a usable SVG: ${brandMarkFile}`);
+  }
+  const iconWorkDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alpha-mac-icon-'));
+  const iconSvgFile = path.join(iconWorkDir, 'mac-icon.svg');
+  const iconSvg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">',
+    '  <defs><linearGradient id="background" x1="0" y1="0" x2="1" y2="1">',
+    '    <stop offset="0" stop-color="#111722"/><stop offset="1" stop-color="#23354b"/>',
+    '  </linearGradient></defs>',
+    '  <rect width="1024" height="1024" fill="url(#background)"/>',
+    `  <g transform="translate(140 98) scale(2.5)">${markBody}</g>`,
+    '</svg>',
+    ''
+  ].join('\n');
+  try {
+    fs.writeFileSync(iconSvgFile, iconSvg);
+    const iconPng = path.join(iconWorkDir, 'mac-icon.png');
+    execFileSync('/usr/bin/sips', [
+      '-s', 'format', 'png', '--resampleHeightWidth', '1024', '1024',
+      iconSvgFile, '--out', iconPng
+    ], { stdio: 'inherit' });
+
+    const iconsetDir = path.join(iconWorkDir, 'mac-icon.iconset');
+    fs.mkdirSync(iconsetDir);
+    const iconSizes = [
+      ['icon_16x16.png', 16], ['icon_16x16@2x.png', 32],
+      ['icon_32x32.png', 32], ['icon_32x32@2x.png', 64],
+      ['icon_128x128.png', 128], ['icon_128x128@2x.png', 256],
+      ['icon_256x256.png', 256], ['icon_256x256@2x.png', 512],
+      ['icon_512x512.png', 512], ['icon_512x512@2x.png', 1024]
+    ];
+    for (const [name, size] of iconSizes) {
+      execFileSync('/usr/bin/sips', [
+        '-z', String(size), String(size), iconPng,
+        '--out', path.join(iconsetDir, name)
+      ], { stdio: 'ignore' });
+    }
+    execFileSync('/usr/bin/iconutil', [
+      '-c', 'icns', iconsetDir,
+      '-o', path.join(OUT, 'mac-icon.icns')
+    ], { stdio: 'inherit' });
+  } finally {
+    fs.rmSync(iconWorkDir, { recursive: true, force: true });
+  }
 }
 
 // A fallback for the renderer. Packaged launches receive their actual
@@ -134,8 +182,48 @@ if (fs.existsSync(stagedConfigFile)) {
 const appConfig = {};
 for (const key of PUBLIC_SETTINGS) {
   const value = process.env[key] || localEnv[key] || stagedConfig[key] ||
-    (key === 'ALPHA_ORCHESTRATION_ENABLED' ? '1' : undefined);
+    (key === 'ALPHA_ORCHESTRATION_ENABLED' ? '1' :
+      key === 'ALPHA_CLOUD_API' ? DEFAULT_ALPHA_CLOUD_API : undefined);
   if (value) appConfig[key] = value;
+}
+
+// Desktop profile sign-in, cloud workspace access, and hosted token exchange
+// all use this public API base. A missing value used to produce a build that
+// launched correctly but could never sign in, so always bake the documented
+// production endpoint unless the build explicitly selects another deployment.
+const cloudApi = appConfig.ALPHA_CLOUD_API.trim().replace(/\/+$/, '');
+try {
+  const address = new URL(cloudApi);
+  if (address.protocol !== 'https:' || !address.pathname.replace(/\/$/, '').endsWith('/api')
+    || address.username || address.password || address.search || address.hash) {
+    throw new Error();
+  }
+  appConfig.ALPHA_CLOUD_API = cloudApi;
+} catch {
+  throw new Error('ALPHA_CLOUD_API must be an HTTPS API base URL ending in /api, without credentials or query parameters.');
+}
+
+// Release installers must verify the route the desktop uses to discover its
+// GitHub OAuth client id. This catches an unset/misrouted deployment before
+// the renderer, daemon, or installers are published.
+if (process.env.ALPHA_REQUIRE_CLOUD_SIGN_IN === '1') {
+  const clientEndpoint = `${cloudApi}/github/app/client`;
+  let response;
+  try {
+    response = await fetch(clientEndpoint, { signal: AbortSignal.timeout(15_000) });
+  } catch (err) {
+    throw new Error(`Could not verify GitHub profile sign-in at ${clientEndpoint}: ${err?.message ?? err}`);
+  }
+  if (!response.ok) {
+    throw new Error(`GitHub profile sign-in endpoint ${clientEndpoint} returned HTTP ${response.status}.`);
+  }
+  let client;
+  try { client = await response.json(); }
+  catch { throw new Error(`GitHub profile sign-in endpoint ${clientEndpoint} did not return JSON.`); }
+  if (typeof client?.clientId !== 'string' || !client.clientId.trim()) {
+    throw new Error(`GitHub profile sign-in endpoint ${clientEndpoint} did not return a clientId.`);
+  }
+  console.log('GitHub sign-in:  client endpoint verified');
 }
 
 // A mislabelled privileged key must never reach a renderer bundle or installer.
@@ -280,13 +368,6 @@ if (!appConfig.ALPHAORCH_WORKFLOW_REPO || !appConfig.ALPHAORCH_WORKFLOW_REF) {
     'will refuse to create repositories until they are, because it would have no CI templates to give them.'
   );
 }
-if (!appConfig.ALPHA_CLOUD_API) {
-  console.warn(
-    'profile sign-in: ALPHA_CLOUD_API is not set; the installed app cannot target a remembered ' +
-    'GitHub profile and will ask for a hosted API configuration instead of silently using the browser account.'
-  );
-}
-
 /**
  * 5b. The staged daemon, started the way an installed app starts it.
  *
