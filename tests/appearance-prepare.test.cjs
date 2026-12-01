@@ -8,9 +8,14 @@ const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
 const { fixture, manifest } = require('./appearance-fixture.cjs');
 
-for (const mode of ['missing', 'mismatch', 'malformed', 'valid', 'staged', 'unconfigured', 'private-jwt', 'private-key']) {
+for (const mode of ['missing', 'mismatch', 'malformed', 'valid', 'staged', 'unconfigured', 'private-jwt', 'private-key', 'cloud-api-invalid']) {
   test(`isolated prepare checks selected frontend output (${mode}) and invalidates old staging`, t => {
     const f = fixture(t);
+    fs.mkdirSync(path.join(f.frontend, 'src', 'assets'), { recursive: true });
+    fs.writeFileSync(
+      path.join(f.frontend, 'src', 'assets', 'alphaexplora-mark.svg'),
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><g fill="none" stroke="#f8f7ff"><path d="M1 19L10 1L19 19"/></g></svg>'
+    );
     const scripts = path.join(f.root, 'scripts');
     const backend = path.join(f.root, 'backend');
     fs.mkdirSync(scripts);
@@ -60,6 +65,8 @@ for (const mode of ['missing', 'mismatch', 'malformed', 'valid', 'staged', 'unco
       cwd: f.root,
       env: {
         ...process.env, ALPHA_FE_DIR: f.frontend, ALPHA_BE_DIR: backend,
+        ALPHA_CLOUD_API: mode === 'cloud-api-invalid' ? 'http://insecure.example.test/api' : '',
+        ALPHA_REQUIRE_CLOUD_SIGN_IN: '',
         SUPABASE_URL: mode === 'staged' || mode === 'unconfigured' ? '' : envUrl,
         SUPABASE_ANON_KEY: mode === 'private-jwt' ? privateKey : mode === 'private-key' ? 'sb_secret_do-not-bundle' : mode === 'staged' || mode === 'unconfigured' ? '' : anonKey,
         VITE_SUPABASE_URL: 'https://wrong-renderer.example.test',
@@ -73,12 +80,19 @@ for (const mode of ['missing', 'mismatch', 'malformed', 'valid', 'staged', 'unco
     if (mode === 'missing') assert.match(log, /Cannot load appearance manifest/);
     if (mode === 'mismatch') assert.match(log, /does not match the selected source/);
     if (mode === 'malformed') assert.match(log, /Invalid appearance manifest/);
+    if (mode === 'cloud-api-invalid') {
+      assert.match(log, /ALPHA_CLOUD_API must be an HTTPS API base URL ending in \/api/);
+      assert.doesNotMatch(log, /PUBLIC_CONFIG_CHECKED/);
+    }
     if (mode.startsWith('private-')) {
       assert.match(log, /Refusing to bundle a private or invalid key/);
       assert.doesNotMatch(log, /PUBLIC_CONFIG_CHECKED/);
-    } else assert.match(log, /PUBLIC_CONFIG_CHECKED/);
+    } else if (mode !== 'cloud-api-invalid') assert.match(log, /PUBLIC_CONFIG_CHECKED/);
     if (['valid', 'staged', 'unconfigured'].includes(mode)) assert.match(log, /BACKEND_TEST_BOUNDARY/);
     else assert.doesNotMatch(log, /BACKEND_TEST_BOUNDARY/);
     assert.equal(fs.existsSync(path.join(f.buildDir, 'appearance-build.json')), false);
+    if (process.platform === 'darwin') {
+      assert.equal(fs.existsSync(path.join(f.buildDir, 'mac-icon.icns')), true);
+    }
   });
 }

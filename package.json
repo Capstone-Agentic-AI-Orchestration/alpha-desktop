@@ -1,6 +1,6 @@
 {
   "name": "alpha-desktop",
-  "version": "2.4.77",
+  "version": "2.4.78",
   "description": "Alpha — AI work, orchestrated. Desktop application.",
   "main": "main.js",
   "author": "Alpha",
@@ -99,6 +99,7 @@
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/mac-icon.icns",
+      "hardenedRuntime": true,
       "target": [
         {
           "target": "dmg",

@@ -60,7 +60,16 @@ async function boot(f) {
       if (name === 'node:http') return http;
       if (name === 'node:crypto') return { ...require(name), randomUUID: () => 'test-instance' };
       if (name === './desktop-address.cjs') return { HOST: '127.0.0.1', PORT: 4000 };
-      if (name === './appearance.cjs') return require('../appearance.cjs');
+      if (name === './appearance.cjs') {
+        const module = require('../appearance.cjs');
+        // This suite asserts the Windows-only title bar overlay. Pass the
+        // simulated platform into the real module instead of inheriting the
+        // host Mac platform on local runs.
+        return {
+          ...module,
+          createAppearance: options => module.createAppearance({ ...options, platform: 'win32' })
+        };
+      }
       if (name === './local-access.cjs') return require('../local-access.cjs');
       if (name === './local-preview-view.cjs') return { createPreviewSurface: () => ({ handle() {} }) };
       if (name === path.join(f.root, 'build', 'server', 'index.js')) {
